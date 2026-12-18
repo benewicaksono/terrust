@@ -7,6 +7,10 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    ignore:
+      # Major TypeScript releases need a deliberate migration, not a weekly bump.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
