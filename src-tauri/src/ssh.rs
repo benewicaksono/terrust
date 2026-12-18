@@ -238,9 +238,7 @@ async fn connect_direct(
 
     status(&format!("Authenticating as {}…", profile.username));
     let user = profile.username.clone();
-    let used_password;
-
-    if profile.auth == "key" {
+    let used_password = if profile.auth == "key" {
         if profile.key_path.is_empty() {
             return Err(Error::msg("No private key file is set for this connection"));
         }
@@ -290,7 +288,7 @@ async fn connect_direct(
             return Err(Error::msg("The server rejected this key"));
         }
         // A password saved alongside a key is still useful for sudo.
-        used_password = store::secret(&profile.id, "password");
+        store::secret(&profile.id, "password")
     } else {
         let password = match store::secret(&profile.id, "password") {
             Some(p) => p,
@@ -346,8 +344,8 @@ async fn connect_direct(
                 "Authentication failed. Check the username and password.",
             ));
         }
-        used_password = Some(password);
-    }
+        Some(password)
+    };
 
     Ok(Connected {
         handle,
