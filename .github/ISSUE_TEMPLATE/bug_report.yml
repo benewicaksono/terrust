@@ -1,0 +1,65 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't include passwords, private keys, or host names / IP addresses** you don't want public — use placeholders.
+        Security problems: please use **Security → Report a vulnerability** instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect to happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a Files tab to …
+        2. Right-click …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Terrust version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Your OS
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server OS and SSH server
+      description: If the problem involves a server.
+      placeholder: "Ubuntu 22.04, OpenSSH 8.9"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Terminal
+        - Files / transfers
+        - Editor
+        - Services (systemd)
+        - Server dashboard / Docker / firewall / cron
+        - Fleet
+        - Connections / import / keys
+        - Alerts, lock or backup
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or screenshots
+      description: Paste any message Terrust showed. Screenshots help — blur anything private.

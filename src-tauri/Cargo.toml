@@ -1,0 +1,49 @@
+[package]
+name = "terrust"
+version = "0.1.0"
+description = "A lightweight SSH client: terminals, file transfer, systemd, Docker and monitoring in one window"
+license = "MIT"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "terrust_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "io-util", "macros", "net"] }
+tokio-util = "0.7"
+# Default features pull in aws-lc-rs (needs cmake/nasm); ring covers the same ground.
+russh = { version = "0.66", default-features = false, features = [
+    "ring", "flate2", "key-rsa", "key-ecdsa", "key-encryption",
+    "cipher-aes-ctr", "cipher-aes-cbc", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "hash-sha1",
+] }
+russh-sftp = "4"
+portable-pty = "0.9"
+keyring = "4"
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+dirs = "6"
+parking_lot = "0.12"
+base64 = "0.22"
+ring = "0.17"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+tauri-plugin-notification = "2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
