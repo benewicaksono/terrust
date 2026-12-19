@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { flushSync } from "svelte";
+  import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
   import { api } from "../api";
   import {
@@ -25,6 +27,75 @@
       easing: cubicOut,
       css: (t: number) => `max-width:${t * width}px;opacity:${t};padding-inline:${t * 8}px;`,
     };
+  }
+
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  // Dragging a tab sideways reorders it, as in a browser: the tab follows the
+  // pointer and its neighbours slide out of the way once it passes their middle.
+  let drag = $state<{ id: string; el: HTMLElement; startX: number; offset: number; moved: boolean } | null>(null);
+
+  function onTabDown(e: PointerEvent, tab: Tab) {
+    if (e.button !== 0) return;
+    ui.activeId = tab.id;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    drag = { id: tab.id, el, startX: e.clientX, offset: 0, moved: false };
+  }
+
+  function onTabMove(e: PointerEvent) {
+    if (!drag) return;
+    if (!(e.buttons & 1)) {
+      drag = null; // the button came up somewhere we didn't hear about
+      return;
+    }
+    const dx = e.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) < 5) return;
+    drag.moved = true;
+    const { el } = drag;
+    const tabEl = (id: string) => el.parentElement?.querySelector<HTMLElement>(`[data-id="${id}"]`);
+    // offsetLeft ignores transforms, so sliding neighbours don't confuse the maths.
+    const middle = (node: HTMLElement) => node.offsetLeft + node.offsetWidth / 2;
+    for (let guard = ui.tabs.length; guard > 0; guard--) {
+      const index = ui.tabs.findIndex((t) => t.id === drag!.id);
+      if (index < 0) {
+        drag = null; // the tab was closed mid-drag
+        return;
+      }
+      const center = middle(el) + e.clientX - drag.startX;
+      const next = ui.tabs[index + 1] && tabEl(ui.tabs[index + 1].id);
+      const prev = ui.tabs[index - 1] && tabEl(ui.tabs[index - 1].id);
+      const target = next && center > middle(next) ? index + 1 : prev && center < middle(prev) ? index - 1 : -1;
+      if (target < 0) break;
+      const before = el.offsetLeft;
+      const [moved] = ui.tabs.splice(index, 1);
+      ui.tabs.splice(target, 0, moved);
+      flushSync();
+      // Moving the node in the DOM drops pointer capture; take it back.
+      try {
+        if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
+      } catch {
+        // the pointer is gone; the window listeners still end the drag
+      }
+      // Keep the tab under the pointer now that its resting place has moved.
+      drag.startX += el.offsetLeft - before;
+    }
+    // Don't let the tab wander past the ends of the strip.
+    const first = tabEl(ui.tabs[0].id);
+    const last = tabEl(ui.tabs[ui.tabs.length - 1].id);
+    const min = first ? first.offsetLeft - el.offsetLeft : 0;
+    const max = last ? last.offsetLeft + last.offsetWidth - el.offsetLeft - el.offsetWidth : 0;
+    drag.offset = Math.min(max, Math.max(min, e.clientX - drag.startX));
+  }
+
+  function onTabUp() {
+    drag = null;
+  }
+
+  // Neighbours glide into their new places; the dragged tab follows the pointer instead.
+  function slide(node: HTMLElement, rects: { from: DOMRect; to: DOMRect }) {
+    if (drag?.el === node || reduceMotion.matches) return { duration: 0 };
+    return flip(node, rects, { duration: 180, easing: cubicOut });
   }
 
   function tabMenu(e: MouseEvent, tab: Tab) {
@@ -72,6 +143,8 @@
   }
 </script>
 
+<svelte:window onpointermove={onTabMove} onpointerup={onTabUp} onpointercancel={onTabUp} onblur={onTabUp} />
+
 <header class="titlebar" data-tauri-drag-region>
   <button class="icon-btn" aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+Shift+B)" onclick={toggleSidebar}>
     <Icon name="sidebar" />
@@ -81,21 +154,25 @@
     {#each ui.tabs as tab (tab.id)}
       <div
         class="tab"
+        data-id={tab.id}
         class:active={tab.id === ui.activeId}
         class:ended={!tabAlive(tab)}
         class:dirty={isDirty(tab)}
+        class:dragging={drag?.id === tab.id && drag.moved}
+        style:transform={drag?.id === tab.id && drag.moved ? `translateX(${drag.offset}px)` : null}
         role="tab"
         tabindex="-1"
         aria-selected={tab.id === ui.activeId}
         title={tab.title}
         transition:grow
-        onmousedown={(e) => e.button === 0 && (ui.activeId = tab.id)}
+        animate:slide
+        onpointerdown={(e) => onTabDown(e, tab)}
         onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
         oncontextmenu={(e) => tabMenu(e, tab)}
       >
         <span class="glyph"><Icon name={tab.kind === "files" ? "folder" : tab.kind === "editor" ? "edit" : tab.kind === "services" ? "services" : tab.kind === "server" ? "gauge" : tab.kind === "fleet" ? "fleet" : tab.panes.length > 1 ? "split-right" : "terminal"} size={14} /></span>
         <span class="tab-title">{tab.title}</span>
-        <button class="tab-close" aria-label="Close tab" title="Close tab (Ctrl+Shift+W)" onmousedown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>
+        <button class="tab-close" aria-label="Close tab" title="Close tab (Ctrl+Shift+W)" onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTab(tab.id)}>
           <span class="x"><Icon name="close" size={10} /></span>
           <span class="dot"></span>
         </button>
@@ -190,6 +267,11 @@
   }
   .tab:hover {
     background: var(--control);
+  }
+  .tab.dragging {
+    z-index: 1;
+    transition: none;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.18);
   }
   .tab.active {
     background: var(--control-active);
