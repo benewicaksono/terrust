@@ -62,6 +62,16 @@
     init().finally(() => (started = true));
   });
 
+  // Tab contents keep the order they were opened in, so reordering tabs never
+  // moves their DOM (which would reset scroll positions and terminal views).
+  let paneOrder: string[] = [];
+  const panes = $derived.by(() => {
+    const open = new Map(ui.tabs.map((t) => [t.id, t]));
+    paneOrder = paneOrder.filter((id) => open.has(id));
+    for (const id of open.keys()) if (!paneOrder.includes(id)) paneOrder.push(id);
+    return paneOrder.map((id) => open.get(id)!);
+  });
+
   // Keep the main window's tab list on disk so the next launch can reopen it.
   $effect(() => {
     if (!started) return;
@@ -154,7 +164,7 @@
   <section class="main">
     <TitleBar />
     <div class="content">
-      {#each ui.tabs as tab (tab.id)}
+      {#each panes as tab (tab.id)}
         <div class="pane" class:active={tab.id === ui.activeId} inert={tab.id !== ui.activeId}>
           {#if tab.kind === "term"}
             <TermTabView {tab} active={tab.id === ui.activeId} />
