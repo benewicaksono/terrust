@@ -33,8 +33,9 @@ installer is under 3 MB and the app uses roughly 30 MB of memory.
 ## Features
 
 ### Terminals
-- SSH and local terminals as **tabs**; **split** a tab into up to four panes;
-  move a tab to **its own window** with the session still running.
+- SSH and local terminals as **tabs**; **drag tabs** left or right to reorder
+  them; **split** a tab into up to four panes; move a tab to **its own window**
+  with the session still running.
 - **Find** in the scrollback, **zoom**, **click to move the cursor** in nano and
   similar editors, and **automatic reconnection** when a connection drops.
 - **Snippets** for commands you type often, and **session recording** to a
