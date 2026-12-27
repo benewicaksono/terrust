@@ -53,7 +53,7 @@
   const canRun = $derived(!!focusedPane()?.sessionId && draft.command.length > 0);
 </script>
 
-<Sheet bind:this={sheet} title="Snippets" width={640} onclose={() => (ui.snippetsOpen = false)}>
+<Sheet bind:this={sheet} title="Snippets" width={780} onclose={() => (ui.snippetsOpen = false)}>
   <div class="layout">
     <div class="list">
       {#each ui.snippets as s (s.id)}
@@ -71,7 +71,7 @@
       <label for="sn-name">Name</label>
       <input id="sn-name" class="field" bind:value={draft.name} oninput={() => (dirty = true)} placeholder="e.g. Restart nginx" spellcheck="false" />
       <label for="sn-cmd">Command</label>
-      <textarea id="sn-cmd" class="field mono" bind:value={draft.command} oninput={() => (dirty = true)} rows="7"
+      <textarea id="sn-cmd" class="field mono" bind:value={draft.command} oninput={() => (dirty = true)} rows="10"
         placeholder="sudo systemctl restart nginx && sudo systemctl status nginx --no-pager" spellcheck="false"></textarea>
       <label class="check"><input type="checkbox" bind:checked={draft.run} onchange={() => (dirty = true)} /> Press Enter after typing it</label>
       <p class="hint">Run snippets from the terminal’s right-click menu or Quick Open (Ctrl+Shift+P).</p>
@@ -91,7 +91,7 @@
 <style>
   .layout {
     display: grid;
-    grid-template-columns: 190px 1fr;
+    grid-template-columns: 210px minmax(0, 1fr);
     gap: 16px;
     min-height: 260px;
   }

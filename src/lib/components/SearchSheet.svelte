@@ -34,7 +34,7 @@
   const rel = (p: string) => (p.startsWith(dir) ? p.slice(dir.length).replace(/^\//, "") : p);
 </script>
 
-<Sheet bind:this={sheet} title="Find in {dir}" width={640} {onclose}>
+<Sheet bind:this={sheet} title="Find in {dir}" width={760} {onclose}>
   <form class="bar" onsubmit={search}>
     <div class="sv-search grow">
       <Icon name="search" size={13} />

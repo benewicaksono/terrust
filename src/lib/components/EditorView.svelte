@@ -374,7 +374,6 @@
     inset: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-window);
   }
   header {
     height: 36px;
@@ -427,7 +426,7 @@
     position: relative;
     flex: none;
     overflow: hidden;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset -0.5px 0 0 var(--separator);
   }
   .lines {
@@ -455,7 +454,7 @@
     padding: 0 10px 0 0;
     height: var(--lh);
     color: var(--text);
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     font-weight: 600;
   }
   .text {
@@ -555,7 +554,7 @@
     padding: 0 6px;
     font-size: 11px;
     color: var(--text-3);
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset 0 0.5px 0 var(--separator);
   }
   .cell {

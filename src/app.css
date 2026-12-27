@@ -12,7 +12,24 @@
   --red: #ff453a;
   --green: #32d74b;
   --orange: #ff9f0a;
+  --info: #64d2ff;
   --rust: #ff7a2f;
+
+  /* Large areas use the surface colours, which let the desktop show through
+     when the window is see-through (--solid below 100%). Menus, sheets and
+     popovers use the --bg colours and always stay solid. */
+  --solid: 100%;
+  --surface-window: color-mix(in srgb, var(--bg-window) var(--solid), transparent);
+  --surface-chrome: color-mix(in srgb, var(--bg-chrome) var(--solid), transparent);
+  --surface-sidebar: color-mix(in srgb, var(--bg-sidebar) var(--solid), transparent);
+  --surface-card: color-mix(in srgb, var(--bg-elevated) var(--solid), transparent);
+  /* Rows scroll underneath these, so they stay nearly solid. */
+  --surface-sticky: var(--bg-window);
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --badge: linear-gradient(180deg, color-mix(in srgb, var(--accent) 72%, white), var(--accent));
+}
+:root[data-glass] {
+  --surface-sticky: color-mix(in srgb, var(--bg-window) 92%, transparent);
 }
 
 :root[data-theme="dark"] {
@@ -29,9 +46,9 @@
   --border: rgba(255, 255, 255, 0.12);
   --text: rgba(255, 255, 255, 0.9);
   --text-2: rgba(235, 235, 245, 0.62);
-  --text-3: rgba(235, 235, 245, 0.36);
+  --text-3: rgba(235, 235, 245, 0.44);
   --accent: #0a84ff;
-  --accent-soft: rgba(10, 132, 255, 0.22);
+  --folder: color-mix(in srgb, var(--accent) 72%, white);
   --on-accent: #fff;
   --row-alt: rgba(255, 255, 255, 0.025);
   --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.7), 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -40,6 +57,11 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  /* Darker than the dark theme’s, so text in these colours stays readable. */
+  --red: #d70015;
+  --green: #1f7f38;
+  --orange: #b04600;
+  --info: #0071a4;
   --bg-window: #ffffff;
   --bg-chrome: #f4f4f5;
   --bg-sidebar: #ececee;
@@ -51,10 +73,10 @@
   --separator: rgba(0, 0, 0, 0.1);
   --border: rgba(0, 0, 0, 0.14);
   --text: rgba(0, 0, 0, 0.86);
-  --text-2: rgba(60, 60, 67, 0.72);
-  --text-3: rgba(60, 60, 67, 0.44);
+  --text-2: rgba(60, 60, 67, 0.8);
+  --text-3: rgba(60, 60, 67, 0.6);
   --accent: #007aff;
-  --accent-soft: rgba(0, 122, 255, 0.16);
+  --folder: color-mix(in srgb, var(--accent) 82%, white);
   --on-accent: #fff;
   --row-alt: rgba(0, 0, 0, 0.022);
   --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 12px 36px rgba(0, 0, 0, 0.2), 0 2px 8px rgba(0, 0, 0, 0.1);
@@ -75,6 +97,9 @@ body,
 
 html {
   background: var(--bg-sidebar);
+}
+:root[data-glass] {
+  background: transparent;
 }
 
 body {
@@ -303,7 +328,11 @@ body.resizing * {
   background: var(--control);
   color: var(--text-3);
 }
+.sv-search:focus-within {
+  box-shadow: inset 0 0 0 0.5px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 38%, transparent);
+}
 .sv-search input {
+  outline: none;
   flex: 1;
   min-width: 0;
   border: 0;
@@ -313,7 +342,7 @@ body.resizing * {
 }
 .sv-card {
   border-radius: 12px;
-  background: var(--bg-elevated);
+  background: var(--surface-card);
   box-shadow: inset 0 0 0 0.5px var(--separator);
   padding: 12px 14px;
   min-width: 0;
@@ -338,7 +367,7 @@ body.resizing * {
   font-size: 11px;
   color: var(--text-2);
   padding: 6px 8px;
-  background: var(--bg-window);
+  background: var(--surface-sticky);
   box-shadow: inset 0 -0.5px 0 var(--separator);
   white-space: nowrap;
 }
@@ -402,7 +431,7 @@ body.resizing * {
   --tone: var(--orange);
 }
 .tone-info {
-  --tone: #64d2ff;
+  --tone: var(--info);
 }
 .tone-off {
   --tone: var(--text-3);
@@ -454,7 +483,7 @@ body.resizing * {
   margin: 0;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--bg-chrome);
+  background: var(--surface-chrome);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;

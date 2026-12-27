@@ -92,7 +92,7 @@
   });
 </script>
 
-<Sheet bind:this={sheet} title="SSH Keys" width={720} onclose={() => (ui.keysOpen = false)}>
+<Sheet bind:this={sheet} title="SSH Keys" width={820} onclose={() => (ui.keysOpen = false)}>
   <div class="layout">
     <div class="list">
       {#each keys as k (k.path)}
@@ -164,7 +164,7 @@
 <style>
   .layout {
     display: grid;
-    grid-template-columns: 200px 1fr;
+    grid-template-columns: 210px minmax(0, 1fr);
     gap: 16px;
     min-height: 320px;
   }

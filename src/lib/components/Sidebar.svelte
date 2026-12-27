@@ -493,7 +493,7 @@
     place-items: center;
     border-radius: 7px;
     color: #fff;
-    background: linear-gradient(180deg, #5e9eff, #0a6cf0);
+    background: var(--badge);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
   }
   .badge.local {
@@ -651,7 +651,7 @@
   .folder-icon {
     flex: none;
     margin-right: 3px;
-    color: #4aa8ff;
+    color: var(--folder);
   }
   .folder-icon :global(path) {
     fill: color-mix(in srgb, currentColor 28%, transparent);

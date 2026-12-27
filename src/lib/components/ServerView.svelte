@@ -100,7 +100,6 @@
     inset: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-window);
   }
   .nav {
     flex: none;

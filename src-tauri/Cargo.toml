@@ -1,6 +1,6 @@
 [package]
 name = "terrust"
-version = "0.1.0"
+version = "0.2.0"
 description = "A lightweight SSH client: terminals, file transfer, systemd, Docker and monitoring in one window"
 license = "MIT"
 edition = "2021"
@@ -40,6 +40,12 @@ tauri-plugin-notification = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+windows-numerics = "0.3"
+windows = { version = "0.62", features = [
+    "System", "UI_Composition", "UI_Composition_Desktop",
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+] }
 
 [profile.release]
 opt-level = "s"

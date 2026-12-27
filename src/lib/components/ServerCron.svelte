@@ -172,7 +172,7 @@
     border: 0;
     border-radius: 10px;
     resize: none;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     color: var(--text);
     font-size: 12.5px;
     line-height: 1.6;

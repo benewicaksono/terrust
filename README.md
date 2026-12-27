@@ -34,8 +34,8 @@ installer is under 3 MB and the app uses roughly 30 MB of memory.
 
 ### Terminals
 - SSH and local terminals as **tabs**; **drag tabs** left or right to reorder
-  them; **split** a tab into up to four panes; move a tab to **its own window**
-  with the session still running.
+  them (the strip scrolls when it is full); **split** a tab into up to four
+  panes; move a tab to **its own window** with the session still running.
 - **Find** in the scrollback, **zoom**, **click to move the cursor** in nano and
   similar editors, and **automatic reconnection** when a connection drops.
 - **Snippets** for commands you type often, and **session recording** to a
@@ -44,8 +44,11 @@ installer is under 3 MB and the app uses roughly 30 MB of memory.
 
 ### Files
 - Two-pane browser — this computer and the server over **SFTP** — with drag and
-  drop, rename in place, move, cut/paste, new file/folder, delete, permissions
-  and owner (**chmod/chown**), and **bookmarks** per server.
+  drop, rename in place, move, new file/folder, delete, permissions and owner
+  (**chmod/chown**), and **bookmarks** per server.
+- **Copy and paste files on the server itself** (Ctrl+C / Ctrl+V): the server
+  does the copying, so nothing is downloaded and uploaded again. Works for many
+  files and whole folders; can be stopped halfway.
 - **Quick Look** (Space) for text and images, and a **built-in editor** with
   line numbers, find and go-to-line that saves straight back to the server.
 - **Compare folders** and sync the newer side, **compare two files** (diff),
@@ -75,6 +78,11 @@ installer is under 3 MB and the app uses roughly 30 MB of memory.
 - **SSH key manager:** create Ed25519 keys and install them on many servers.
 - Optional **master password** with auto-lock, and **encrypted backups** for
   moving to another computer.
+
+### Appearance
+- Six **dark** and six **light themes**; dark, light, or following the system.
+- A **see-through window** with adjustable transparency and, on Windows, an
+  adjustable blur of what is behind it.
 
 ## Screenshots
 
@@ -108,6 +116,7 @@ To build it yourself, see [Development](#development).
 | Find in terminal | Ctrl+Shift+F |
 | Zoom terminal text | Ctrl + / Ctrl − / Ctrl 0 |
 | Copy / paste in a terminal | Ctrl+C (with a selection) / Ctrl+V |
+| Copy / cut / paste files | Ctrl+C / Ctrl+X / Ctrl+V |
 | Quick Look · edit a file | Space · F4 |
 | Save / find / go to line (editor) | Ctrl+S / Ctrl+F / Ctrl+G |
 | Transfers · sidebar · new window · settings | Ctrl+Shift+J · Ctrl+Shift+B · Ctrl+Shift+N · Ctrl+, |
@@ -148,18 +157,20 @@ src/                    Interface (Svelte 5 + TypeScript)
   App.svelte            Window shell, keyboard shortcuts, sheets
   lib/state.svelte.ts   Tabs, dialogs, settings, startup/unlock, events from the core
   lib/api.ts            Typed wrappers for every Tauri command
+  lib/themes.ts         Dark and light themes, terminal colours
   lib/host.ts           Command sessions on a server (+ shell quoting)
   lib/components/       Views: terminal, files, editor, services, server, fleet, sheets
 src-tauri/src/          Core (Rust)
   ssh.rs                Connecting, jump hosts, host keys, authentication, sudo
   term.rs               SSH and local terminal sessions, reconnect, recording
-  files.rs              SFTP browsing, search, previews, permissions, editor I/O
+  files.rs              SFTP browsing, copying, search, previews, permissions, editor I/O
   transfer.rs           The transfer queue (pause/resume, folder trees)
   services.rs           systemd, the journal, and general command sessions
   tunnel.rs             Port forwards
   alerts.rs             Background checks and notifications
   keys.rs · lock.rs     SSH keys · master password and encrypted backups
   store.rs · import.rs  Saved connections · import from WinSCP/PuTTY/ssh config
+  backdrop.rs           Blur behind a see-through window (Windows)
   lib.rs                Tauri commands, windows, tray
 design/logo.svg         App icon source (regenerate icons with `npm run tauri icon design/logo.svg`)
 ```

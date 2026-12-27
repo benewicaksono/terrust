@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type Forward, type Profile, type ProfileInput } from "../api";
+  import { takeFocus } from "../focus";
   import { allProjects, deleteProfile, openTerminal, profileLabel, toast, ui } from "../state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -86,7 +87,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" class:closing onmousedown={(e) => e.target === e.currentTarget && close()} onkeydown={onKeydown}>
-  <div class="sheet" role="dialog" aria-modal="true" aria-label={editing ? "Edit connection" : "New connection"}>
+  <div class="sheet" use:takeFocus tabindex="-1" role="dialog" aria-modal="true" aria-label={editing ? "Edit connection" : "New connection"}>
     <h2>{editing ? "Edit Connection" : "New Connection"}</h2>
 
     <div class="form">
@@ -212,7 +213,8 @@
     animation: fade 0.2s ease-out;
   }
   .sheet {
-    width: 480px;
+    outline: none;
+    width: 600px;
     max-width: calc(100vw - 40px);
     max-height: calc(100vh - 40px);
     display: flex;
@@ -250,13 +252,13 @@
   }
   .form {
     display: grid;
-    grid-template-columns: 96px 1fr;
+    grid-template-columns: 96px minmax(0, 1fr);
     gap: 10px 12px;
     align-items: center;
     padding: 12px 22px 18px;
     overflow-y: auto;
   }
-  .form > label,
+  .form > label:not(.check),
   .label {
     text-align: right;
     color: var(--text-2);
@@ -332,10 +334,16 @@
     display: flex;
     align-items: center;
     gap: 7px;
+    min-height: 28px;
     color: var(--text-2);
     font-size: 12px;
+    line-height: 1.45;
+  }
+  .stack .check {
+    min-height: 0;
   }
   .check input {
+    flex: none;
     accent-color: var(--accent);
     margin: 0;
   }

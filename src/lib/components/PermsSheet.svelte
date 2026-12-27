@@ -71,7 +71,7 @@
   }
 </script>
 
-<Sheet bind:this={sheet} title={many ? `Permissions for ${entries.length} items` : `Permissions for “${first.name}”`} width={430} onclose={() => (ui.perms = null)}>
+<Sheet bind:this={sheet} title={many ? `Permissions for ${entries.length} items` : `Permissions for “${first.name}”`} width={480} onclose={() => (ui.perms = null)}>
   <div class="grid">
     <span></span>
     {#each what as w}<span class="col">{w.label}</span>{/each}

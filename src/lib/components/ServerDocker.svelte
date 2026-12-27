@@ -483,7 +483,7 @@
     overflow: auto;
     padding: 8px 0;
     border-radius: 10px;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     font-size: 12px;
     line-height: 1.5;
     user-select: text;

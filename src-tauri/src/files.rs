@@ -5,9 +5,10 @@ use crate::ssh::{self, Connected};
 use crate::store::Profile;
 use base64::Engine;
 use parking_lot::Mutex;
+use russh::ChannelMsg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::FileAttributes;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use std::time::UNIX_EPOCH;
 use tauri::AppHandle;
 use tokio::io::AsyncReadExt;
 use tokio::sync::OnceCell;
+use tokio_util::sync::CancellationToken;
 
 /// Marks errors caused by a dropped connection so the UI can reconnect.
 pub const SESSION_CLOSED: &str = "SESSION_CLOSED";
@@ -65,52 +67,61 @@ impl Remote {
         }
     }
 
+    /// How to become `run_as`: None when sudo needs no password.
+    async fn sudo_mode(&self, app: &AppHandle, user: &str) -> Result<Option<String>> {
+        let mut cached = self.sudo_pw.lock().await;
+        if cached.is_none() {
+            *cached = Some(
+                ssh::sudo_password(app, &self.conn, &self.login, user, "work with these files")
+                    .await?,
+            );
+        }
+        Ok(cached.as_ref().unwrap().clone())
+    }
+
     /// Run a program (no shell) in `cwd`, as the same user the file browser
     /// works as, so it can touch what the browser shows.
     pub async fn run(&self, app: &AppHandle, cwd: &str, argv: &[String]) -> Result<(u32, String)> {
         let quoted: Vec<String> = argv.iter().map(|a| shell_quote(a)).collect();
         let inner = format!("cd {} && {}", shell_quote(cwd), quoted.join(" "));
-        let Some(user) = &self.run_as else {
-            return ssh::exec_for(
-                &self.conn.handle,
-                &format!("sh -c {} 2>&1", shell_quote(&inner)),
-                None,
-                LONG_RUN,
-            )
-            .await;
-        };
-        let mode = {
-            let mut cached = self.sudo_pw.lock().await;
-            if cached.is_none() {
-                *cached = Some(
-                    ssh::sudo_password(app, &self.conn, &self.login, user, "work with these files")
-                        .await?,
-                );
-            }
-            cached.as_ref().unwrap().clone()
-        };
         let wrapped = format!("sh -c {} 2>&1", shell_quote(&inner));
-        match mode {
+        let handle = &self.conn.handle;
+        let Some(user) = &self.run_as else {
+            return ssh::exec_for(handle, &wrapped, None, LONG_RUN).await;
+        };
+        match self.sudo_mode(app, user).await? {
             None => {
-                ssh::exec_for(
-                    &self.conn.handle,
-                    &format!("sudo -n -u {user} {wrapped}"),
-                    None,
-                    LONG_RUN,
-                )
-                .await
+                let command = format!("sudo -n -u {user} {wrapped}");
+                ssh::exec_for(handle, &command, None, LONG_RUN).await
             }
             Some(pw) => {
-                ssh::exec_sudo(
-                    &self.conn.handle,
-                    &format!("-u {user} {wrapped}"),
-                    &pw,
-                    b"",
-                    LONG_RUN,
-                )
-                .await
+                let rest = format!("-u {user} {wrapped}");
+                ssh::exec_sudo(handle, &rest, &pw, b"", LONG_RUN).await
             }
         }
+    }
+
+    /// Start a shell script as that same user and return its channel, any
+    /// output already received, and the exit code if it is already over.
+    async fn start(
+        &self,
+        app: &AppHandle,
+        script: &str,
+    ) -> Result<(russh::Channel<russh::client::Msg>, Vec<u8>, Option<u32>)> {
+        let wrapped = format!("sh -c {} 2>&1", shell_quote(script));
+        let handle = &self.conn.handle;
+        let command = match &self.run_as {
+            None => wrapped,
+            Some(user) => match self.sudo_mode(app, user).await? {
+                None => format!("sudo -n -u {user} {wrapped}"),
+                Some(pw) => {
+                    return ssh::sudo_channel(handle, &format!("-u {user} {wrapped}"), &pw).await
+                }
+            },
+        };
+        let channel = handle.channel_open_session().await?;
+        channel.exec(true, command).await?;
+        Ok((channel, Vec::new(), None))
     }
 
     /// uid → user and gid → group, read once from the server's own files.
@@ -149,6 +160,21 @@ impl Remote {
 #[derive(Default)]
 pub struct Browsers {
     sessions: Mutex<HashMap<String, Arc<Remote>>>,
+    /// Copies in progress, by the ticket the interface gave them.
+    copies: Mutex<HashMap<String, CancellationToken>>,
+}
+
+/// A copy in progress; dropping it takes it off the list.
+pub struct RunningCopy<'a> {
+    browsers: &'a Browsers,
+    ticket: String,
+    pub stop: CancellationToken,
+}
+
+impl Drop for RunningCopy<'_> {
+    fn drop(&mut self) {
+        self.browsers.copies.lock().remove(&self.ticket);
+    }
 }
 
 #[derive(Serialize)]
@@ -234,6 +260,26 @@ impl Browsers {
     pub fn close(&self, id: &str) {
         self.sessions.lock().remove(id);
     }
+
+    pub fn start_copy(&self, ticket: &str) -> RunningCopy<'_> {
+        let stop = CancellationToken::new();
+        self.copies.lock().insert(ticket.to_string(), stop.clone());
+        RunningCopy {
+            browsers: self,
+            ticket: ticket.to_string(),
+            stop,
+        }
+    }
+
+    pub fn stop_copy(&self, ticket: &str) {
+        if let Some(stop) = self.copies.lock().get(ticket) {
+            stop.cancel();
+        }
+    }
+
+    pub fn copying(&self) -> bool {
+        !self.copies.lock().is_empty()
+    }
 }
 
 /// Run an SFTP operation, turning a failure caused by a dropped connection
@@ -312,6 +358,155 @@ pub async fn remove_remote(sftp: &SftpSession, path: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// ---- copying in place -----------------------------------------------------------
+
+/// Something to copy: where it is, and the full path its copy gets.
+#[derive(Deserialize, Clone)]
+pub struct CopyItem {
+    pub from: String,
+    pub to: String,
+}
+
+/// Copies pairs of paths ($1 → $2, $3 → $4, …). Prints its process id, then a
+/// line per finished pair; anything else it prints is an error message from cp.
+/// An existing target of the same name is merged into, as cp does. Stopping it
+/// (TERM) removes a half-made copy, but only one that this script created.
+const COPY_SCRIPT: &str = r#"
+new= pid= bad=0
+trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+  if [ -n "$new" ]; then rm -rf -- "$new"; fi; exit 143' TERM
+echo "@terrust:pid $$"
+while [ $# -gt 1 ]; do
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    if [ "${1##*/}" != "${2##*/}" ]; then echo "$2 already exists"; bad=1; shift 2; continue; fi
+    cp -a -- "$1" "${2%/*}/" & pid=$!
+  else
+    new=$2
+    cp -a -- "$1" "$2" & pid=$!
+  fi
+  wait "$pid" || bad=1
+  new= pid=
+  echo "@terrust:done"
+  shift 2
+done
+exit $bad
+"#;
+
+/// Servers refuse a single command longer than about 128 KB, so long lists are
+/// copied in rounds.
+const COPY_ROUND: usize = 40 * 1024;
+
+fn copy_rounds(items: &[CopyItem]) -> Vec<&[CopyItem]> {
+    let mut rounds = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (i, item) in items.iter().enumerate() {
+        let len = item.from.len() + item.to.len();
+        if i > start && size + len > COPY_ROUND {
+            rounds.push(&items[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += len;
+    }
+    if start < items.len() {
+        rounds.push(&items[start..]);
+    }
+    rounds
+}
+
+/// Copy files and folders on the server with its own `cp`, however long that
+/// takes. Returns false if it was stopped.
+pub async fn copy_remote(
+    app: &AppHandle,
+    remote: &Remote,
+    items: &[CopyItem],
+    stop: &CancellationToken,
+    progress: &(dyn Fn(usize) + Sync),
+) -> Result<bool> {
+    for item in items {
+        // Relative paths would depend on where the shell happens to start.
+        if !item.from.starts_with('/') || !item.to.starts_with('/') {
+            return Err(Error::msg("Only full paths can be copied"));
+        }
+        if item.to == item.from || item.to.starts_with(&format!("{}/", item.from)) {
+            return Err(Error::msg(format!(
+                "{} can't be copied into itself",
+                item.from
+            )));
+        }
+    }
+    let mut done = 0;
+    let mut problems: Vec<String> = Vec::new();
+    let mut failed = false;
+    for round in copy_rounds(items) {
+        if stop.is_cancelled() {
+            return Ok(false);
+        }
+        let args: Vec<String> = round
+            .iter()
+            .flat_map(|i| [shell_quote(&i.from), shell_quote(&i.to)])
+            .collect();
+        let script = format!("set -- {}\n{COPY_SCRIPT}", args.join(" "));
+        let (mut channel, mut buffer, mut code) = remote.start(app, &script).await?;
+        let _ = channel.eof().await;
+        let mut pid = None;
+        let mut stopping = false;
+        loop {
+            while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+                let line = String::from_utf8_lossy(&buffer.drain(..=end).collect::<Vec<u8>>())
+                    .trim()
+                    .to_string();
+                if let Some(id) = line.strip_prefix("@terrust:pid ") {
+                    pid = id.parse::<u32>().ok();
+                } else if line == "@terrust:done" {
+                    done += 1;
+                    progress(done);
+                } else if !line.is_empty() && problems.len() < 5 {
+                    problems.push(line);
+                }
+            }
+            if code.is_some() {
+                break;
+            }
+            tokio::select! {
+                message = channel.wait() => match message {
+                    Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                        buffer.extend_from_slice(&data);
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
+                    Some(_) => {}
+                    None => break,
+                },
+                _ = stop.cancelled(), if !stopping && pid.is_some() => {
+                    stopping = true;
+                    let argv = ["kill".to_string(), pid.unwrap_or_default().to_string()];
+                    remote.run(app, "/", &argv).await?;
+                }
+            }
+        }
+        if stopping {
+            return Ok(false);
+        }
+        match code {
+            Some(0) => {}
+            Some(_) => failed = true,
+            None => {
+                return Err(Error::msg(
+                    "The connection was lost while copying. The server may still be finishing the item it was on.",
+                ))
+            }
+        }
+    }
+    if failed {
+        // What is left without a line break is part of the message too.
+        return Err(Error::msg(if problems.is_empty() {
+            "Some items could not be copied".to_string()
+        } else {
+            format!("Some items could not be copied: {}", problems.join("; "))
+        }));
+    }
+    Ok(true)
 }
 
 /// Resolve "name" or a number to an id using the server's user or group list.
@@ -556,6 +751,37 @@ pub fn remove_local(path: &str) -> Result<()> {
         std::fs::remove_dir_all(p)?;
     } else {
         std::fs::remove_file(p)?;
+    }
+    Ok(())
+}
+
+/// Copy a local file or folder tree. Existing files are overwritten and
+/// existing folders merged into.
+pub fn copy_local(from: &Path, to: &Path) -> Result<()> {
+    if to.starts_with(from) {
+        return Err(Error::msg("a folder can't be copied into itself"));
+    }
+    let kind = std::fs::symlink_metadata(from)?.file_type();
+    if kind.is_symlink() {
+        #[cfg(unix)]
+        return Ok(std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?);
+        // Making links needs special rights on Windows, so copy a linked file
+        // itself; linked folders are left out rather than followed.
+        #[cfg(not(unix))]
+        if std::fs::metadata(from)?.is_dir() {
+            return Ok(());
+        }
+    }
+    if kind.is_dir() {
+        if !to.is_dir() {
+            std::fs::create_dir(to)?;
+        }
+        for item in std::fs::read_dir(from)? {
+            let item = item?;
+            copy_local(&item.path(), &to.join(item.file_name()))?;
+        }
+    } else {
+        std::fs::copy(from, to)?;
     }
     Ok(())
 }
@@ -818,4 +1044,46 @@ pub fn tree_local(dir: &str) -> Result<Vec<TreeFile>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_copies_are_split_into_rounds_without_losing_items() {
+        let items: Vec<CopyItem> = (0..2000)
+            .map(|i| CopyItem {
+                from: format!("/srv/data/{i:0>60}"),
+                to: format!("/srv/backup/{i:0>60}"),
+            })
+            .collect();
+        let rounds = copy_rounds(&items);
+        assert!(rounds.len() > 1);
+        let back: Vec<&str> = rounds
+            .iter()
+            .flat_map(|r| r.iter().map(|i| i.from.as_str()))
+            .collect();
+        let all: Vec<&str> = items.iter().map(|i| i.from.as_str()).collect();
+        assert_eq!(back, all);
+        assert!(copy_rounds(&[]).is_empty());
+    }
+
+    #[test]
+    fn copying_a_local_folder_merges_and_refuses_itself() {
+        let root = std::env::temp_dir().join(format!("terrust-test-{}", uuid::Uuid::new_v4()));
+        let (from, to) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(from.join("deep")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("deep/x.txt"), "new").unwrap();
+        std::fs::write(to.join("kept.txt"), "kept").unwrap();
+        copy_local(&from, &to).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(to.join("deep/x.txt")).unwrap(),
+            "new"
+        );
+        assert!(to.join("kept.txt").exists());
+        assert!(copy_local(&from, &from.join("deep/again")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

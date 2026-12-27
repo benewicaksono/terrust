@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync } from "svelte";
+  import { flushSync, tick } from "svelte";
   import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
   import { api } from "../api";
@@ -19,13 +19,16 @@
     return total ? active.reduce((sum, j) => sum + j.done, 0) / total : 0;
   });
 
+  /** Narrowest a tab gets, in px; the same as `.tab`’s min-width. */
+  const MIN_TAB = 104;
+
   // Tabs open and close by growing from / collapsing to nothing, like Safari's.
   function grow(node: HTMLElement) {
     const width = node.offsetWidth;
     return {
       duration: 260,
       easing: cubicOut,
-      css: (t: number) => `max-width:${t * width}px;opacity:${t};padding-inline:${t * 8}px;`,
+      css: (t: number) => `min-width:${t * Math.min(width, MIN_TAB)}px;max-width:${t * width}px;opacity:${t};padding-inline:${t * 8}px;`,
     };
   }
 
@@ -34,13 +37,31 @@
   // Dragging a tab sideways reorders it, as in a browser: the tab follows the
   // pointer and its neighbours slide out of the way once it passes their middle.
   let drag = $state<{ id: string; el: HTMLElement; startX: number; offset: number; moved: boolean } | null>(null);
+  let strip = $state<HTMLElement>();
+
+  // With more tabs than fit, the strip scrolls: by wheel, and by itself to
+  // keep the active tab in view.
+  $effect(() => {
+    ui.tabs.length;
+    const id = ui.activeId;
+    if (!drag) tick().then(() => reveal(id));
+  });
+
+  const reveal = (id: string | null) => strip?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+  function onStripWheel(e: WheelEvent) {
+    if (strip && strip.scrollWidth > strip.clientWidth) strip.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  }
+
+  /** Where the pointer is along the strip, counting what is scrolled away. */
+  const along = (e: PointerEvent) => e.clientX + (strip?.scrollLeft ?? 0);
 
   function onTabDown(e: PointerEvent, tab: Tab) {
     if (e.button !== 0) return;
     ui.activeId = tab.id;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
-    drag = { id: tab.id, el, startX: e.clientX, offset: 0, moved: false };
+    drag = { id: tab.id, el, startX: along(e), offset: 0, moved: false };
   }
 
   function onTabMove(e: PointerEvent) {
@@ -49,9 +70,14 @@
       drag = null; // the button came up somewhere we didn't hear about
       return;
     }
-    const dx = e.clientX - drag.startX;
-    if (!drag.moved && Math.abs(dx) < 5) return;
+    if (!drag.moved && Math.abs(along(e) - drag.startX) < 5) return;
     drag.moved = true;
+    // Holding a tab at an end of a full strip scrolls it.
+    if (strip) {
+      const box = strip.getBoundingClientRect();
+      if (e.clientX < box.left + 24) strip.scrollLeft -= 12;
+      else if (e.clientX > box.right - 24) strip.scrollLeft += 12;
+    }
     const { el } = drag;
     const tabEl = (id: string) => el.parentElement?.querySelector<HTMLElement>(`[data-id="${id}"]`);
     // offsetLeft ignores transforms, so sliding neighbours don't confuse the maths.
@@ -62,7 +88,7 @@
         drag = null; // the tab was closed mid-drag
         return;
       }
-      const center = middle(el) + e.clientX - drag.startX;
+      const center = middle(el) + along(e) - drag.startX;
       const next = ui.tabs[index + 1] && tabEl(ui.tabs[index + 1].id);
       const prev = ui.tabs[index - 1] && tabEl(ui.tabs[index - 1].id);
       const target = next && center > middle(next) ? index + 1 : prev && center < middle(prev) ? index - 1 : -1;
@@ -85,7 +111,7 @@
     const last = tabEl(ui.tabs[ui.tabs.length - 1].id);
     const min = first ? first.offsetLeft - el.offsetLeft : 0;
     const max = last ? last.offsetLeft + last.offsetWidth - el.offsetLeft - el.offsetWidth : 0;
-    drag.offset = Math.min(max, Math.max(min, e.clientX - drag.startX));
+    drag.offset = Math.min(max, Math.max(min, along(e) - drag.startX));
   }
 
   function onTabUp() {
@@ -150,7 +176,7 @@
     <Icon name="sidebar" />
   </button>
 
-  <div class="tabs" role="tablist" data-tauri-drag-region>
+  <div class="tabs" role="tablist" data-tauri-drag-region bind:this={strip} onwheel={onStripWheel}>
     {#each ui.tabs as tab (tab.id)}
       <div
         class="tab"
@@ -165,6 +191,7 @@
         aria-selected={tab.id === ui.activeId}
         title={tab.title}
         transition:grow
+        onintroend={() => tab.id === ui.activeId && reveal(tab.id)}
         animate:slide
         onpointerdown={(e) => onTabDown(e, tab)}
         onauxclick={(e) => e.button === 1 && closeTab(tab.id)}
@@ -231,11 +258,14 @@
     align-items: center;
     gap: 6px;
     padding: 0 0 0 10px;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset 0 -0.5px 0 var(--separator);
   }
 
   .tabs {
+    position: relative;
+    overflow-x: auto;
+    scrollbar-width: none;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -252,7 +282,7 @@
   .tab {
     position: relative;
     flex: 1 1 180px;
-    min-width: 0;
+    min-width: 104px;
     max-width: 200px;
     width: 180px;
     height: 26px;

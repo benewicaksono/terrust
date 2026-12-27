@@ -26,7 +26,7 @@
   });
 </script>
 
-<Sheet bind:this={sheet} title="Compare Files" width={980} onclose={() => (ui.diff = null)}>
+<Sheet bind:this={sheet} title="Compare Files" width={1160} onclose={() => (ui.diff = null)}>
   <div class="files">
     <div class="file del"><span>−</span><b title={left.path}><bdi>{left.label}</bdi></b></div>
     <div class="file add"><span>+</span><b title={right.path}><bdi>{right.label}</bdi></b></div>

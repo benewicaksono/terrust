@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type AlertState, type Entry, type Job, type Profile, type PromptRequest, type Snippet, type TunnelInfo } from "./api";
+import { pickTheme } from "./themes";
+import { api, type AlertState, type CopyItem, type Entry, type Job, type Profile, type PromptRequest, type Snippet, type TunnelInfo } from "./api";
 
 /** One terminal inside a terminal tab. A tab holds one or more side by side. */
 export interface TermPane {
@@ -119,6 +120,8 @@ export interface DialogSpec {
   detail?: string;
   confirm: string;
   danger?: boolean;
+  /** A second, safer way to go ahead; the dialog then resolves to "alt". */
+  alt?: string;
   value?: string;
   placeholder?: string;
   password?: boolean;
@@ -145,7 +148,17 @@ export interface Settings {
   autoLock: number;
   alertMinutes: number;
   alertDisk: number;
+  /** Colours used in dark and in light mode (see themes.ts). */
+  darkTheme: string;
+  lightTheme: string;
+  /** How much of the desktop shows through the window, in percent (0 = solid). */
+  transparency: number;
+  /** Frost what shows through, and how strongly, in percent. */
+  blur: boolean;
+  blurLevel: number;
 }
+
+export const MAX_TRANSPARENCY = 80;
 
 const defaultSettings: Settings = {
   fontSize: 13,
@@ -156,6 +169,11 @@ const defaultSettings: Settings = {
   autoLock: 0,
   alertMinutes: 5,
   alertDisk: 90,
+  darkTheme: "graphite",
+  lightTheme: "snow",
+  transparency: 0,
+  blur: true,
+  blurLevel: 70,
 };
 
 function loadSettings(): Settings {
@@ -194,6 +212,8 @@ export const ui = $state({
   sidebar: localStorage.getItem("sidebar") !== "0",
   theme: (localStorage.getItem("theme") as ThemeChoice) || "dark",
   dark: true,
+  /** The colours in use right now. */
+  look: pickTheme(true, ""),
   focused: true,
   sheet: null as null | { profile: Profile | null; group?: string },
   palette: false,
@@ -206,19 +226,39 @@ export const ui = $state({
   alertsOpen: false,
   alerts: { issues: [], checked: {}, intervalMinutes: 5, diskPercent: 90 } as AlertState,
   lock: { enabled: false, locked: false },
+  /** Open sheets; while there are any, app shortcuts are off. */
+  modals: 0,
   /** Side-by-side comparison of two text files. */
   diff: null as null | { left: FileRef; right: FileRef },
   perms: null as null | PermsTarget,
   menu: null as null | { x: number; y: number; items: MenuItem[] },
   dialogs: [] as DialogSpec[],
   toasts: [] as { id: string; text: string; ok?: boolean }[],
-  /** Items cut in a file pane, waiting to be pasted into another folder on the same side. */
-  clip: null as null | { side: "local" | "remote"; profileId: string | null; entries: Entry[] },
+  /** Items copied or cut in a file pane, waiting to be pasted. */
+  clip: null as null | FileClip,
+  /** Copies being made on a server right now. */
+  copies: [] as ServerCopy[],
   /** An in-app drag of files from one pane toward the other. */
   drag: null as null | { side: "local" | "remote"; entries: Entry[]; x: number; y: number },
 });
 
 const uid = () => crypto.randomUUID();
+
+export interface FileClip {
+  mode: "copy" | "cut";
+  side: "local" | "remote";
+  profileId: string | null;
+  entries: Entry[];
+}
+
+export interface ServerCopy {
+  ticket: string;
+  profileId: string;
+  label: string;
+  done: number;
+  total: number;
+  stopping: boolean;
+}
 
 /** A file on this computer or on a server (through a Files tab's session). */
 export interface FileRef {
@@ -239,6 +279,7 @@ export function profileById(id: string | null): Profile | undefined {
 export function saveSettings(patch: Partial<Settings>) {
   Object.assign(ui.settings, patch);
   localStorage.setItem("settings", JSON.stringify(ui.settings));
+  if (["darkTheme", "lightTheme", "transparency", "blur", "blurLevel"].some((key) => key in patch)) applyTheme();
 }
 
 // ---- tabs -------------------------------------------------------------------
@@ -558,6 +599,13 @@ export function confirmDialog(options: DialogOptions): Promise<boolean> {
   });
 }
 
+/** Like confirmDialog, but with a second way to go ahead (`alt`). */
+export function choiceDialog(options: DialogOptions & { alt: string }): Promise<"yes" | "alt" | null> {
+  return new Promise((resolve) => {
+    ui.dialogs.push({ icon: "question", ...options, id: uid(), kind: "confirm", resolve: (v) => resolve(v as "yes" | "alt" | null) });
+  });
+}
+
 export function inputDialog(options: DialogOptions): Promise<string | null> {
   return new Promise((resolve) => {
     ui.dialogs.push({ icon: "folder", ...options, id: uid(), kind: "input", resolve });
@@ -613,6 +661,25 @@ function showPrompt(req: PromptRequest) {
   }
 }
 
+// ---- copying on a server -----------------------------------------------------
+
+/** Copy items on the server itself, shown in its Files tabs while it runs.
+ *  Returns false if it was stopped. */
+export async function copyOnServer(fsId: string, profileId: string, label: string, items: CopyItem[]): Promise<boolean> {
+  const ticket = uid();
+  ui.copies.push({ ticket, profileId, label, done: 0, total: items.length, stopping: false });
+  try {
+    return await api.fsCopy(fsId, ticket, items, (done) => {
+      const copy = ui.copies.find((c) => c.ticket === ticket);
+      if (copy) copy.done = done;
+    });
+  } finally {
+    ui.copies = ui.copies.filter((c) => c.ticket !== ticket);
+    // Files tabs refresh the server side when something on it changes.
+    window.dispatchEvent(new CustomEvent("terrust:file-saved", { detail: { side: "remote", profileId } }));
+  }
+}
+
 // ---- profiles ---------------------------------------------------------------
 
 export async function loadProfiles() {
@@ -649,9 +716,28 @@ export function tunnelFor(profileId: string, forwardId: string): TunnelInfo | un
 
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
+let lastFrost = 0;
+
 function applyTheme() {
   ui.dark = ui.theme === "system" ? systemDark.matches : ui.theme === "dark";
-  document.documentElement.dataset.theme = ui.dark ? "dark" : "light";
+  ui.look = pickTheme(ui.dark, ui.dark ? ui.settings.darkTheme : ui.settings.lightTheme);
+  const root = document.documentElement;
+  root.dataset.theme = ui.dark ? "dark" : "light";
+  const colors = {
+    "--bg-window": ui.look.window,
+    "--bg-chrome": ui.look.chrome,
+    "--bg-sidebar": ui.look.sidebar,
+    "--bg-elevated": ui.look.elevated,
+    "--accent": ui.look.accent,
+  };
+  for (const [name, value] of Object.entries(colors)) root.style.setProperty(name, value);
+
+  const { transparency, blur, blurLevel } = ui.settings;
+  const clear = Math.min(MAX_TRANSPARENCY, Math.max(0, transparency));
+  root.toggleAttribute("data-glass", clear > 0);
+  root.style.setProperty("--solid", `${100 - clear}%`);
+  const frost = clear > 0 && blur ? blurLevel / 100 : 0;
+  if (frost !== lastFrost) api.windowBlur((lastFrost = frost)).catch(() => {});
   // Native pieces (resize border, system dialogs) follow the app's choice.
   getCurrentWindow().setTheme(ui.theme === "system" ? null : ui.theme).catch(() => {});
 }
@@ -711,6 +797,9 @@ export async function init() {
   // Settings changed in another window.
   window.addEventListener("storage", (e) => {
     if (e.key === "settings") ui.settings = loadSettings();
+    else if (e.key === "theme") ui.theme = (e.newValue as ThemeChoice) || "dark";
+    else return;
+    applyTheme();
   });
 
   listen("profiles:changed", loadProfiles);
