@@ -47,7 +47,7 @@
   }
 </script>
 
-<Sheet bind:this={sheet} title="Import Connections" width={620} onclose={() => (ui.importOpen = false)}>
+<Sheet bind:this={sheet} title="Import Connections" width={720} onclose={() => (ui.importOpen = false)}>
   {#if candidates === null}
     <div class="loading"><div class="spinner"></div> Looking for saved sessions…</div>
   {:else if candidates.length === 0}
@@ -173,7 +173,7 @@
     place-items: center;
     border-radius: 6px;
     color: #fff;
-    background: linear-gradient(180deg, #5e9eff, #0a6cf0);
+    background: var(--badge);
   }
   .text {
     flex: 1;

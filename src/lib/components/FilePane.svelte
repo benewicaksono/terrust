@@ -1,8 +1,8 @@
 <script lang="ts">
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { api, formatBytes, formatDate, type Entry } from "../api";
-  import { confirmDialog, inputDialog, openEditor, showMenu, toast, ui, type MenuItem } from "../state.svelte";
+  import { choiceDialog, confirmDialog, copyOnServer, inputDialog, openEditor, showMenu, toast, ui, type MenuItem } from "../state.svelte";
   import Icon from "./Icon.svelte";
 
   type Side = "local" | "remote";
@@ -19,6 +19,7 @@
     path = $bindable(""),
     entries = $bindable([]),
     onTransfer,
+    onPasteAcross,
     bookmarks = [],
     onToggleBookmark,
     onSearch,
@@ -39,6 +40,8 @@
     entries?: Entry[];
     /** Send these items to the other pane (optionally into one of its folders). */
     onTransfer: (items: Entry[], intoDir?: string) => void;
+    /** Paste items copied in the other pane: a transfer into this one. */
+    onPasteAcross: (items: Entry[], intoDir: string) => void;
     /** Saved folders (server side). */
     bookmarks?: string[];
     onToggleBookmark?: (path: string) => void;
@@ -160,11 +163,16 @@
         forward = [];
       }
       const keep = target === path ? selection : [];
+      const focused = !!listEl?.contains(document.activeElement);
       loaded = true;
       path = target;
       entries = result;
       selection = keep.filter((p) => result.some((e) => e.path === p));
       error = "";
+      // The focused row may be gone now; without this the keyboard would stop
+      // working in the folder that was just opened.
+      await tick();
+      if (focused && document.activeElement === document.body) listEl?.focus({ preventScroll: true });
     } catch (e) {
       if (mine === ticket) error = String(e).replace(/^SESSION_CLOSED:\s*/, "");
     } finally {
@@ -174,8 +182,6 @@
 
   let loaded = false;
 
-  /** Reload the current folder. Does nothing until the first folder has loaded,
-   *  so an early refresh can't override where the pane was asked to start. */
   /** Open the folder holding `target` and select it. */
   export async function reveal(target: string) {
     await go(parentOf(target));
@@ -235,6 +241,8 @@
     await refresh();
   }
 
+  /** Reload the current folder. Does nothing until the first folder has loaded,
+   *  so an early refresh can't override where the pane was asked to start. */
   export function refresh() {
     return loaded ? go(path, false) : Promise.resolve();
   }
@@ -426,15 +434,103 @@
     if (dir?.trim()) moveInto(items, dir.trim());
   }
 
-  const clipHere = $derived(ui.clip && ui.clip.side === side && (side === "local" || ui.clip.profileId === profileId) ? ui.clip : null);
+  // ---- copy, cut and paste ----
 
-  function cut(items: Entry[]) {
-    if (!items.length) return;
-    ui.clip = { side, profileId: side === "remote" ? profileId : null, entries: items };
+  /** What a paste here would use: items from this same place, or — copied
+   *  rather than cut — from the other pane, which makes it a transfer. */
+  const clipHere = $derived.by(() => {
+    const clip = ui.clip;
+    if (!clip) return null;
+    if (clip.side !== side) return clip.mode === "copy" && (side === "remote" || clip.profileId === profileId) ? clip : null;
+    return side === "local" || clip.profileId === profileId ? clip : null;
+  });
+
+  function hold(mode: "copy" | "cut", items: Entry[]) {
+    if (!items.length || (windowsPaths && path === "")) return;
+    ui.clip = { mode, side, profileId, entries: items };
   }
 
   function paste(into = path) {
-    if (clipHere && into) moveInto(clipHere.entries, into);
+    if (windowsPaths && into === "") return;
+    if (!clipHere) {
+      if (ui.clip) toast(ui.clip.mode === "cut" ? "Items that were cut can only be moved within the same computer." : "Those items are on another server. Download them first, then upload them here.");
+      return;
+    }
+    if (clipHere.side !== side) onPasteAcross(clipHere.entries, into);
+    else if (clipHere.mode === "cut") moveInto(clipHere.entries, into);
+    else copyInto(clipHere.entries, into);
+  }
+
+  /** "report.txt" → "report copy.txt", "report copy 2.txt", … */
+  function copyName(item: Entry, attempt: number) {
+    const dot = item.isDir ? -1 : item.name.search(/(\.tar)?\.[^.]+$/i);
+    const stem = dot > 0 ? item.name.slice(0, dot) : item.name;
+    return `${stem} copy${attempt > 1 ? ` ${attempt}` : ""}${dot > 0 ? item.name.slice(dot) : ""}`;
+  }
+
+  async function freeTarget(item: Entry, dir: string, used: Set<string>) {
+    for (let attempt = 1; ; attempt++) {
+      const target = join(dir, copyName(item, attempt));
+      if (!used.has(target) && !(await exists(target))) return target;
+    }
+  }
+
+  /** Copy items into a folder on this same side; on a server, the server does the copying. */
+  async function copyInto(items: Entry[], dir: string) {
+    const copying = items.filter((i) => {
+      if (!i.isDir || !sameOrInside(dir, i)) return true;
+      toast(`“${i.name}” can’t be copied into itself.`);
+      return false;
+    });
+    if (!copying.length) return;
+    try {
+      // Pasting next to the original always makes a second copy.
+      const beside = (i: Entry) => parentOf(i.path) === dir;
+      const taken = new Set<string>();
+      for (const i of copying) if (!beside(i) && (await exists(join(dir, i.name)))) taken.add(i.path);
+      let keepBoth = false;
+      if (taken.size) {
+        const first = copying.find((i) => taken.has(i.path))!;
+        const answer = await choiceDialog({
+          title: taken.size === 1 ? `“${first.name}” already exists` : `${taken.size} items already exist`,
+          message: `${dir} already has ${taken.size === 1 ? "an item with this name" : "items with these names"}. Replacing overwrites files; folders are merged.`,
+          alt: "Keep Both",
+          confirm: "Replace",
+          danger: true,
+        });
+        if (!answer) return;
+        keepBoth = answer === "alt";
+      }
+      const used = new Set<string>();
+      const jobs = [];
+      for (const i of copying) {
+        const to = beside(i) || (keepBoth && taken.has(i.path)) ? await freeTarget(i, dir, used) : join(dir, i.name);
+        used.add(to);
+        jobs.push({ from: i.path, to });
+      }
+      const what = copying.length === 1 ? `“${copying[0].name}”` : `${copying.length} items`;
+      if (side === "remote") {
+        // Asking what exists has just used the connection, so it is alive.
+        if (!(await copyOnServer(fsId!, profileId!, what, jobs))) return;
+      } else {
+        loading = true;
+        await api.localCopy(jobs);
+      }
+      toast(`Copied ${what} to ${dir}`, true);
+      await refresh();
+      if (dir === path) selection = jobs.map((j) => j.to);
+    } catch (e) {
+      toast(e);
+      await refresh();
+    }
+  }
+
+  const copies = $derived(side === "remote" ? ui.copies.filter((c) => c.profileId === profileId) : []);
+
+  function stopCopy(ticket: string) {
+    const copy = ui.copies.find((c) => c.ticket === ticket);
+    if (copy) copy.stopping = true;
+    api.fsCopyCancel(ticket).catch(toast);
   }
 
   async function remove(items: Entry[]) {
@@ -508,14 +604,16 @@
 
   function onKeydown(e: KeyboardEvent) {
     if ((e.target as HTMLElement).tagName === "INPUT") return;
-    switch (e.key) {
+    // With Caps Lock on, Ctrl+C arrives as "C".
+    switch (e.key.length === 1 ? e.key.toLowerCase() : e.key) {
       case "ArrowDown": moveSelection(1, e.shiftKey); break;
       case "ArrowUp": moveSelection(-1, e.shiftKey); break;
       case "Enter": if (selected.length === 1) open(selected[0]); else if (selected.length) onTransfer(selected); break;
       case "Backspace": if (!atTop) go(parentOf(path)); break;
       case "Delete": remove(selected); break;
       case "F2": if (selected.length === 1) rename(selected[0]); break;
-      case "x": if (!e.ctrlKey) return; cut(selected); break;
+      case "c": if (!e.ctrlKey || !selected.length || getSelection()?.toString()) return; hold("copy", selected); break;
+      case "x": if (!e.ctrlKey) return; hold("cut", selected); break;
       case "v": if (!e.ctrlKey) return; paste(); break;
       case "F4": if (selected.length === 1 && !selected[0].isDir) edit(selected[0]); break;
       case "F5": refresh(); break;
@@ -560,11 +658,12 @@
       if (one && !one.isDir && ARCHIVE.test(one.name)) menu.push({ label: "Extract Here", icon: "archive", action: () => extract(one) });
       menu.push({ separator: true });
       if (one) menu.push({ label: "Rename", hint: "F2", action: () => rename(one) });
-      menu.push({ label: "Cut", hint: "Ctrl+X", action: () => cut(items) });
+      menu.push({ label: "Copy", icon: "copy", hint: "Ctrl+C", action: () => hold("copy", items) });
+      menu.push({ label: "Cut", hint: "Ctrl+X", action: () => hold("cut", items) });
       menu.push({ label: "Move to…", action: () => moveDialog(items) });
       if (one?.isDir && clipHere) menu.push({ label: `Paste into “${one.name}”`, hint: "", action: () => paste(one.path) });
       if (side === "remote") menu.push({ label: "Permissions…", icon: "lock", action: () => permissions(items) });
-      if (one) menu.push({ label: "Copy Path", icon: "copy", action: () => navigator.clipboard.writeText(one.path) });
+      if (one) menu.push({ label: "Copy Path", action: () => navigator.clipboard.writeText(one.path) });
       menu.push({ label: "Delete…", icon: "trash", hint: "Del", danger: true, action: () => remove(items) });
       menu.push({ separator: true });
     }
@@ -725,7 +824,7 @@
       <div
         class="row"
         class:selected={selection.includes(entry.path)}
-        class:cut={clipHere?.entries.some((c) => c.path === entry.path)}
+        class:cut={ui.clip?.mode === "cut" && clipHere?.entries.some((c) => c.path === entry.path)}
         class:dim={entry.name.startsWith(".")}
         role="option"
         tabindex="-1"
@@ -757,6 +856,13 @@
     {/if}
   </div>
 
+  {#each copies as c (c.ticket)}
+    <div class="copying" role="status">
+      <span class="spinner"></span>
+      <span class="what">{c.stopping ? "Stopping…" : `Copying ${c.label} on the server`}{#if c.total > 1 && !c.stopping} · {c.done} of {c.total}{/if}</span>
+      <button class="sv-mini" disabled={c.stopping} onclick={() => stopCopy(c.ticket)}>Stop</button>
+    </div>
+  {/each}
   <div class="status">{summary}</div>
 </div>
 
@@ -769,7 +875,6 @@
     container-type: inline-size;
     display: flex;
     flex-direction: column;
-    background: var(--bg-window);
   }
   .pane::after {
     content: "";
@@ -1033,7 +1138,7 @@
     flex: none;
   }
   .glyph.folder {
-    color: #4aa8ff;
+    color: var(--folder);
   }
   .glyph.folder :global(path) {
     fill: color-mix(in srgb, currentColor 28%, transparent);
@@ -1078,6 +1183,32 @@
     margin: 40px 0;
     text-align: center;
     color: var(--text-3);
+  }
+
+  .copying {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 14px;
+    font-size: 12px;
+    color: var(--text-2);
+    box-shadow: inset 0 0.5px 0 var(--separator);
+  }
+  .copying .what {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .copying .spinner {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    border-radius: 50%;
+    border: 2px solid var(--control-active);
+    border-top-color: var(--text-2);
+    animation: spin 0.7s linear infinite;
   }
 
   .status {

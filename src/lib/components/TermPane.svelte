@@ -3,9 +3,10 @@
   import { FitAddon } from "@xterm/addon-fit";
   import { SearchAddon } from "@xterm/addon-search";
   import { WebLinksAddon } from "@xterm/addon-web-links";
-  import { Terminal, type ITheme } from "@xterm/xterm";
+  import { Terminal } from "@xterm/xterm";
   import { onMount, tick } from "svelte";
   import { api } from "../api";
+  import { terminalTheme } from "../themes";
   import { documentDir, join } from "@tauri-apps/api/path";
   import { save } from "@tauri-apps/plugin-dialog";
   import {
@@ -26,23 +27,6 @@
   let search: SearchAddon | undefined;
   let ready = $state(false);
   let destroyed = false;
-
-  const dark: ITheme = {
-    background: "#1c1c1e", foreground: "#e6e6ea", cursor: "#e6e6ea", cursorAccent: "#1c1c1e",
-    selectionBackground: "rgba(10,132,255,0.38)",
-    black: "#3a3a3c", red: "#ff6961", green: "#3ddc6a", yellow: "#ffd426", blue: "#4a9dff",
-    magenta: "#da8fff", cyan: "#70d7ff", white: "#d1d1d6",
-    brightBlack: "#8e8e93", brightRed: "#ff8a84", brightGreen: "#7af09a", brightYellow: "#ffe066",
-    brightBlue: "#7ab8ff", brightMagenta: "#e7b3ff", brightCyan: "#a3e7ff", brightWhite: "#ffffff",
-  };
-  const light: ITheme = {
-    background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", cursorAccent: "#ffffff",
-    selectionBackground: "rgba(0,122,255,0.24)",
-    black: "#1d1d1f", red: "#c9281e", green: "#1f8a3b", yellow: "#a16a00", blue: "#0058d0",
-    magenta: "#a033c9", cyan: "#00788c", white: "#aeaeb2",
-    brightBlack: "#6e6e73", brightRed: "#e0392e", brightGreen: "#28a745", brightYellow: "#b88200",
-    brightBlue: "#0a6cf0", brightMagenta: "#b84fe0", brightCyan: "#0092a8", brightWhite: "#3a3a3c",
-  };
 
   /** Open (or re-open) the backend session and point its output here. */
   async function start() {
@@ -220,7 +204,8 @@
         cursorWidth: 2,
         scrollback: 10000,
         allowProposedApi: true,
-        theme: ui.dark ? dark : light,
+        allowTransparency: true,
+        theme: terminalTheme(ui.dark, ui.look),
       });
       fit = new FitAddon();
       search = new SearchAddon();
@@ -282,7 +267,7 @@
   // Typing should land in the focused terminal whenever its tab is in front
   // and nothing is layered over it, including right after a dialog closes.
   const covered = $derived(
-    !!ui.sheet || ui.palette || !!ui.menu || ui.dialogs.length > 0 || ui.importOpen ||
+    ui.modals > 0 || !!ui.sheet || ui.palette || !!ui.menu || ui.dialogs.length > 0 || ui.importOpen ||
       ui.settingsOpen || ui.snippetsOpen || !!ui.preview || !!ui.perms,
   );
   $effect(() => {
@@ -293,7 +278,7 @@
   });
 
   $effect(() => {
-    const theme = ui.dark ? dark : light;
+    const theme = terminalTheme(ui.dark, ui.look);
     if (ready && term) term.options.theme = theme;
   });
 
@@ -430,7 +415,6 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--bg-window);
     min-width: 0;
     min-height: 0;
   }
@@ -455,7 +439,7 @@
     padding: 0 4px 0 10px;
     font-size: 11px;
     color: var(--text-2);
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset 0 -0.5px 0 var(--separator);
   }
   .head span {
@@ -572,7 +556,7 @@
     align-items: center;
     gap: 8px;
     padding: 9px 14px;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset 0 0.5px 0 var(--separator);
     color: var(--text-2);
     animation: slide-up 0.3s var(--ease);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { takeFocus } from "../focus";
   import { settleDialog, type DialogSpec } from "../state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -14,6 +15,8 @@
   });
 
   function confirm() {
+    // With a safer way to go ahead on offer, Enter takes that one.
+    if (spec.alt) return settleDialog(spec.id, "alt");
     if (spec.kind === "input" && !value && !spec.allowEmpty) return;
     settleDialog(spec.id, spec.kind === "input" ? value : "yes");
   }
@@ -31,7 +34,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" onkeydown={onKeydown}>
-  <div class="alert" role="alertdialog" aria-modal="true" aria-label={spec.title}>
+  <div class="alert" class:input={spec.kind === "input"} use:takeFocus tabindex="-1" role="alertdialog" aria-modal="true" aria-label={spec.title}>
     <span class="icon {spec.icon}"><Icon name={spec.icon} size={26} /></span>
     <h2>{spec.title}</h2>
     {#if spec.message}<p>{spec.message}</p>{/if}
@@ -43,11 +46,18 @@
         <datalist id="options-{spec.id}">{#each spec.options as option}<option value={option}></option>{/each}</datalist>
       {/if}
     {/if}
-    <div class="buttons">
-      <!-- svelte-ignore a11y_autofocus -->
-      <button class="btn" autofocus={spec.kind === "confirm" && !!spec.danger} onclick={() => settleDialog(spec.id, null)}>Cancel</button>
-      <!-- svelte-ignore a11y_autofocus -->
-      <button class="btn {spec.danger ? 'danger' : 'primary'}" autofocus={spec.kind === "confirm" && !spec.danger} onclick={confirm}>{spec.confirm}</button>
+    <div class="buttons" class:three={!!spec.alt}>
+      {#if spec.alt}
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn primary" autofocus onclick={() => settleDialog(spec.id, "alt")}>{spec.alt}</button>
+        <button class="btn" onclick={() => settleDialog(spec.id, "yes")}>{spec.confirm}</button>
+        <button class="btn" onclick={() => settleDialog(spec.id, null)}>Cancel</button>
+      {:else}
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn" autofocus={spec.kind === "confirm" && !!spec.danger} onclick={() => settleDialog(spec.id, null)}>Cancel</button>
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn {spec.danger ? 'danger' : 'primary'}" autofocus={spec.kind === "confirm" && !spec.danger} onclick={confirm}>{spec.confirm}</button>
+      {/if}
     </div>
   </div>
 </div>
@@ -63,8 +73,12 @@
     animation: fade 0.18s ease-out;
   }
   .alert {
-    width: 300px;
-    padding: 22px 18px 16px;
+    outline: none;
+    width: 340px;
+    max-width: calc(100vw - 40px);
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    padding: 22px 20px 18px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -73,6 +87,10 @@
     background: var(--bg-elevated);
     box-shadow: var(--shadow-pop);
     animation: pop 0.32s var(--ease-pop);
+  }
+  /* Room to see a whole path or name while typing it. */
+  .alert.input {
+    width: 440px;
   }
   @keyframes fade {
     from {
@@ -93,7 +111,7 @@
     border-radius: 13px;
     margin-bottom: 12px;
     color: #fff;
-    background: linear-gradient(180deg, #5e9eff, #0a6cf0);
+    background: var(--badge);
     box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.25);
   }
   .icon.warning {
@@ -137,5 +155,8 @@
     grid-template-columns: 1fr 1fr;
     gap: 8px;
     margin-top: 16px;
+  }
+  .buttons.three {
+    grid-template-columns: 1fr;
   }
 </style>

@@ -206,6 +206,8 @@
       bind:path={localPath}
       bind:entries={localEntries}
       onTransfer={(items, into) => send("local", items, into)}
+      onPasteAcross={(items, into) => send("remote", items, into)}
+      profileId={tab.profileId}
       onCompareWithOther={(e) => compareWithOther("local", e)}
     />
     </div>
@@ -225,6 +227,7 @@
         bind:path={remotePath}
         bind:entries={remoteEntries}
         onTransfer={(items, into) => send("remote", items, into)}
+        onPasteAcross={(items, into) => send("local", items, into)}
         bookmarks={profile?.bookmarks ?? []}
         onToggleBookmark={toggleBookmark}
         onSearch={(dir) => (searchDir = dir)}

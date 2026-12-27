@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { takeFocus } from "../focus";
   import { ui } from "../state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -34,7 +35,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="scrim" onmousedown={() => (ui.menu = null)} oncontextmenu={(e) => { e.preventDefault(); ui.menu = null; }}></div>
-<div class="menu" role="menu" bind:this={el} style:left="{left}px" style:top="{top}px">
+<div class="menu" role="menu" use:takeFocus tabindex="-1" bind:this={el} style:left="{left}px" style:top="{top}px">
   {#each ui.menu?.items ?? [] as item}
     {#if item.separator}
       <div class="rule"></div>
@@ -55,6 +56,7 @@
     z-index: 400;
   }
   .menu {
+    outline: none;
     position: fixed;
     z-index: 401;
     min-width: 200px;

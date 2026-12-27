@@ -1,14 +1,24 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onMount, type Snippet } from "svelte";
+  import { takeFocus } from "../focus";
+  import { ui } from "../state.svelte";
 
-  // A macOS-style sheet: a panel that pops in over a dimmed window.
+  // A macOS-style sheet: a panel that pops in over a dimmed window. It shrinks
+  // to fit small windows. With a `height` it keeps that size and its content
+  // can stretch to fill it (the body is a flex column).
   let {
     title,
-    width = 480,
+    width = 560,
+    height,
     onclose,
     children,
     footer,
-  }: { title: string; width?: number; onclose: () => void; children: Snippet; footer?: Snippet } = $props();
+  }: { title: string; width?: number; height?: number; onclose: () => void; children: Snippet; footer?: Snippet } = $props();
+
+  onMount(() => {
+    ui.modals++;
+    return () => ui.modals--;
+  });
 
   let closing = $state(false);
 
@@ -28,9 +38,9 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" class:closing onmousedown={(e) => e.target === e.currentTarget && close()} onkeydown={onKeydown}>
-  <div class="sheet" role="dialog" aria-modal="true" aria-label={title} style:width="{width}px">
+  <div class="sheet" use:takeFocus tabindex="-1" role="dialog" aria-modal="true" aria-label={title} style:width="{width}px" style:height={height ? `${height}px` : null}>
     <h2>{title}</h2>
-    <div class="body">{@render children()}</div>
+    <div class="body" class:fill={!!height}>{@render children()}</div>
     {#if footer}
       <footer>{@render footer()}</footer>
     {/if}
@@ -48,6 +58,7 @@
     animation: fade 0.2s ease-out;
   }
   .sheet {
+    outline: none;
     max-width: calc(100vw - 40px);
     max-height: calc(100vh - 40px);
     display: flex;
@@ -78,6 +89,9 @@
   }
   h2 {
     margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 18px 22px 6px;
     font-size: 15px;
     font-weight: 650;
@@ -86,6 +100,11 @@
     min-height: 0;
     overflow-y: auto;
     padding: 10px 22px 18px;
+  }
+  .body.fill {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
   footer {
     display: flex;

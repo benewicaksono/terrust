@@ -1,7 +1,7 @@
 {
   "name": "terrust",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A lightweight SSH client: terminals, file transfer, systemd, Docker and monitoring in one window.",
   "license": "MIT",
   "type": "module",

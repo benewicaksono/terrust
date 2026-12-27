@@ -95,7 +95,7 @@
     }
     // While locked or while a dialog or sheet is open, keys belong to it.
     const modal =
-      ui.lock.locked || ui.dialogs.length > 0 || !!ui.sheet || ui.importOpen || ui.settingsOpen ||
+      ui.lock.locked || ui.modals > 0 || ui.dialogs.length > 0 || !!ui.sheet || ui.importOpen || ui.settingsOpen ||
       ui.snippetsOpen || ui.keysOpen || !!ui.diff || !!ui.perms || ui.palette;
     if (modal) return;
     if (ui.settings.tabKeys && e.ctrlKey && !e.shiftKey && !e.altKey && (e.code === "KeyT" || e.code === "KeyW")) {
@@ -249,7 +249,7 @@
     width: var(--sidebar-width);
     flex: none;
     overflow: hidden;
-    background: var(--bg-sidebar);
+    background: var(--surface-sidebar);
     transition: width 0.32s var(--ease);
   }
   .sidebar.sizing {
@@ -264,7 +264,6 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    background: var(--bg-window);
     box-shadow: -0.5px 0 0 var(--separator);
   }
 
@@ -272,6 +271,8 @@
     position: relative;
     flex: 1;
     min-height: 0;
+    /* Every view sits on this one layer, so it is the only one that tints. */
+    background: var(--surface-window);
   }
 
   /* Inactive tabs stay laid out (so terminals keep their size) but hidden. */

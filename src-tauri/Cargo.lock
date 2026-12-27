@@ -4819,7 +4819,7 @@ dependencies = [
 
 [[package]]
 name = "terrust"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "dirs",
@@ -4840,6 +4840,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+ "windows",
+ "windows-numerics",
  "winreg 0.56.0",
 ]
 

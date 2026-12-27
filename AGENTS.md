@@ -43,13 +43,14 @@ and install `openssh-server` in it; remove `/run/nologin` or PAM refuses logins.
 | `lib.rs` | Every `#[tauri::command]`, window creation, tray, app state registration. Commands are thin: validate, call a module, map errors. |
 | `ssh.rs` | `connect()` (and `connect_quiet()` for background use): TCP or jump-host transport, host-key check against `known_hosts.json`, password / keyboard-interactive / key auth. `Connected` owns the `Handle` **and** its jump chain — dropping it closes everything. `exec`, `exec_for`, `sudo_password`, `open_sftp` (SFTP through sudo when the profile asks). |
 | `term.rs` | Terminal sessions owned by the backend, not by a window: SSH (with auto `sudo -su`, a startup command, and reconnect with back-off) and local PTYs. Output goes to a bounded scrollback and to whichever window is attached; optional plain-text recording. |
-| `files.rs` | SFTP sessions (`Browsers`/`Remote`), listing, recursive delete, chmod/chown, previews, the editor's read/write with change detection, remote search, folder trees for compare. `Remote::run` executes a program as the same user the browser works as. `shell_quote` lives here. |
+| `files.rs` | SFTP sessions (`Browsers`/`Remote`), listing, recursive delete, chmod/chown, previews, the editor's read/write with change detection, remote search, folder trees for compare. `Remote::run` executes a program as the same user the browser works as. `shell_quote` lives here. Copying on the server (`copy_remote`) runs `cp` there through `COPY_SCRIPT`, in rounds because servers limit the length of one command; stopping it removes only what it had half made. |
 | `transfer.rs` | The queue: three workers, per-profile cached connections, pause/resume/cancel, partial files, preserving modification times, creating missing parent folders. |
 | `services.rs` | Two roles: systemd (list/show/actions/unit files/journal) **and** the general "host session" (`exec`, `stream`) used by the Server, Docker and Fleet views. `admin()` runs as root (directly, or through sudo with the password fed on stdin). |
 | `tunnel.rs` | Local port forwards over `direct-tcpip`, reconnecting lazily. |
 | `alerts.rs` | Background loop for profiles with `watch: true`: failed units, full disks, unreachable hosts → desktop notifications + `alerts` event. Never prompts (uses `connect_quiet`). |
 | `store.rs` | Profiles (`profiles.json`), projects (`folders.json`), snippets; secrets in the OS keyring under service `terrust`, key `"<profile id>:password"` / `":passphrase"`. |
 | `lock.rs` | Master password (PBKDF2-HMAC-SHA256, 600k iterations) gating sensitive commands; encrypted backups (AES-256-GCM, random salt + nonce per file). |
+| `backdrop.rs` | The blur behind a see-through window (Windows only): a composition layer under the page. Windows fixes the blur radius; the strength is the layer’s opacity. Failures are ignored, it is decoration. |
 | `keys.rs` · `import.rs` · `edit.rs` · `tunnel.rs` · `prompt.rs` | SSH key generation/listing · WinSCP/PuTTY/ssh-config import · external editor & opening files · port forwards · asking the person a question from the backend (host key, password) and waiting for the answer. |
 
 Events the core emits (listen in `state.svelte.ts`): `profiles:changed`,
@@ -64,6 +65,9 @@ Events the core emits (listen in `state.svelte.ts`): `profiles:changed`,
   unlock flow, tab restore.
 - `lib/api.ts` — one typed wrapper per Tauri command. Add new commands here.
   Tauri maps camelCase JS argument names to snake_case Rust parameters.
+- `lib/themes.ts` — the dark and light themes and the terminal colours.
+  `applyTheme()` in `state.svelte.ts` turns the choice into CSS variables.
+- `lib/focus.ts` — `use:takeFocus` for anything that opens over the window.
 - `lib/host.ts` — `Host`: a command session on a server with one automatic
   reconnect; `shq()` quotes values for a POSIX shell.
 - `lib/components/` — one component per view. Sheets (modal panels) use
@@ -93,7 +97,14 @@ Events the core emits (listen in `state.svelte.ts`): `profiles:changed`,
 - **Look and feel:** macOS-like visuals (sheets, segmented controls, SF-style
   icons in `Icon.svelte`) with Windows-style window controls at the top right.
   Respect `prefers-reduced-motion`; colours come from CSS variables in `app.css`
-  so dark and light both work.
+  so every theme works, dark and light.
+- **See-through windows:** paint large areas with `--surface-window`,
+  `--surface-chrome`, `--surface-sidebar` or `--surface-card`, and only once —
+  two layers on top of each other look more solid than the person asked for.
+  Menus, sheets and popovers use the `--bg-*` colours and stay solid; headers
+  that rows scroll under use `--surface-sticky`.
+- **Panels over the window** (sheets, dialogs, menus) must take the keyboard with
+  `use:takeFocus`, so a key such as Delete never reaches the view behind.
 - Keep `npm run check` at 0 errors / 0 warnings and `cargo check` warning-free.
 
 ## Gotchas

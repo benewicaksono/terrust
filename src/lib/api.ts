@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface Profile {
   id: string;
@@ -199,6 +199,12 @@ export interface LocalInfo {
   separator: string;
 }
 
+/** Something to copy, and the full path its copy gets. */
+export interface CopyItem {
+  from: string;
+  to: string;
+}
+
 export const api = {
   profileList: () => invoke<Profile[]>("profile_list"),
   profileSave: (input: ProfileInput) => invoke<Profile>("profile_save", { input }),
@@ -229,6 +235,13 @@ export const api = {
   fsRealpath: (id: string, path: string) => invoke<string>("fs_realpath", { id, path }),
   fsMkdir: (id: string, path: string) => invoke<void>("fs_mkdir", { id, path }),
   fsRename: (id: string, from: string, to: string) => invoke<void>("fs_rename", { id, from, to }),
+  /** Copy on the server itself. Resolves to false when stopped with fsCopyCancel. */
+  fsCopy: (id: string, ticket: string, items: CopyItem[], onProgress: (done: number) => void) => {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return invoke<boolean>("fs_copy", { id, ticket, items, progress });
+  },
+  fsCopyCancel: (ticket: string) => invoke<void>("fs_copy_cancel", { ticket }),
   fsDelete: (id: string, paths: string[]) => invoke<void>("fs_delete", { id, paths }),
   fsPreview: (id: string, path: string) => invoke<Preview>("fs_preview", { id, path }),
   fsReadText: (id: string, path: string) => invoke<TextFile>("fs_read_text", { id, path }),
@@ -244,6 +257,7 @@ export const api = {
   localList: (path: string) => invoke<Entry[]>("local_list", { path }),
   localMkdir: (path: string) => invoke<void>("local_mkdir", { path }),
   localRename: (from: string, to: string) => invoke<void>("local_rename", { from, to }),
+  localCopy: (items: CopyItem[]) => invoke<void>("local_copy", { items }),
   localDelete: (paths: string[]) => invoke<void>("local_delete", { paths }),
   localKinds: (paths: string[]) => invoke<boolean[]>("local_kinds", { paths }),
   localPreview: (path: string) => invoke<Preview>("local_preview", { path }),
@@ -320,6 +334,8 @@ export const api = {
   transferClear: () => invoke<void>("transfer_clear"),
 
   windowNew: (adopt: unknown = null) => invoke<void>("window_new", { adopt }),
+  /** Blur what is behind a see-through window: 0 (off) to 1 (fully frosted). */
+  windowBlur: (strength: number) => invoke<void>("window_blur", { strength }),
   windowCloseRequest: () => invoke<"hidden" | "close">("window_close_request"),
 };
 

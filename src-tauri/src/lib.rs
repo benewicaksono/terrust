@@ -1,4 +1,5 @@
 mod alerts;
+mod backdrop;
 mod edit;
 mod error;
 mod files;
@@ -15,16 +16,20 @@ mod tunnel;
 
 use alerts::{AlertState, Alerts};
 use error::{Error, Result};
-use files::{guarded, Browsers, Entry, Opened, Preview, TextFile};
+use files::{guarded, Browsers, CopyItem, Entry, Opened, Preview, TextFile};
 use lock::Lock;
 use prompt::{PromptRequest, Prompts};
 use services::{Services, Unit, UnitFile};
+use std::path::Path;
 use std::sync::Arc;
 use store::{Profile, ProfileInput, Snippet};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use term::{TermInfo, Terminals};
 use transfer::{Job, NewJob, Transfers};
 use tunnel::{TunnelInfo, Tunnels};
@@ -289,6 +294,31 @@ async fn fs_rename(
     guarded(&remote, async { Ok(remote.sftp.rename(from, to).await?) }).await
 }
 
+/// Copy files and folders on the server itself; nothing passes through this
+/// computer. `progress` gets the number of finished items. Returns false when
+/// it was stopped with `fs_copy_cancel(ticket)`.
+#[tauri::command]
+async fn fs_copy(
+    app: AppHandle,
+    browsers: State<'_, Browsers>,
+    id: String,
+    ticket: String,
+    items: Vec<CopyItem>,
+    progress: Channel<usize>,
+) -> Result<bool> {
+    let remote = browsers.get(&id)?;
+    let copy = browsers.start_copy(&ticket);
+    let report = |done: usize| {
+        let _ = progress.send(done);
+    };
+    files::copy_remote(&app, &remote, &items, &copy.stop, &report).await
+}
+
+#[tauri::command]
+fn fs_copy_cancel(browsers: State<Browsers>, ticket: String) {
+    browsers.stop_copy(&ticket);
+}
+
 #[tauri::command]
 async fn fs_delete(browsers: State<'_, Browsers>, id: String, paths: Vec<String>) -> Result<()> {
     let remote = browsers.get(&id)?;
@@ -409,6 +439,19 @@ fn local_rename(from: String, to: String) -> Result<()> {
         return Err(Error::msg("An item with that name already exists"));
     }
     Ok(std::fs::rename(from, to)?)
+}
+
+#[tauri::command]
+async fn local_copy(items: Vec<CopyItem>) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        for item in items {
+            files::copy_local(Path::new(&item.from), Path::new(&item.to))
+                .map_err(|e| Error::msg(format!("Could not copy {}: {e}", item.from)))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| Error::msg(e.to_string()))?
 }
 
 #[tauri::command]
@@ -975,7 +1018,22 @@ fn open_window(app: &AppHandle, adopt: Option<serde_json::Value>) -> Result<Webv
         .shadow(true)
         .visible(false)
         .initialization_script(format!("window.__TERRUST_ADOPT__ = {adopt};"));
-    Ok(builder.build()?)
+    // The interface paints the background, see-through or not (see backdrop.rs).
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.transparent(true);
+    let window = builder.build()?;
+    window.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            backdrop::forget(&label);
+        }
+    });
+    Ok(window)
+}
+
+/// Blur what is behind a see-through window: 0 is off, 1 is fully frosted.
+#[tauri::command]
+fn window_blur(window: WebviewWindow, strength: f64) -> Result<()> {
+    backdrop::set(&window, strength)
 }
 
 #[tauri::command]
@@ -984,16 +1042,21 @@ async fn window_new(app: AppHandle, adopt: Option<serde_json::Value>) -> Result<
     Ok(())
 }
 
-/// Called when a window is asked to close. With transfers still running in
-/// the last window, the app hides to the tray instead of quitting.
+/// Called when a window is asked to close. With transfers or copies still
+/// running in the last window, the app hides to the tray instead of quitting.
 #[tauri::command]
-fn window_close_request(app: AppHandle, window: WebviewWindow, queue: Queue) -> &'static str {
+fn window_close_request(
+    app: AppHandle,
+    window: WebviewWindow,
+    queue: Queue,
+    browsers: State<Browsers>,
+) -> &'static str {
     let visible = app
         .webview_windows()
         .values()
         .filter(|w| w.is_visible().unwrap_or(false))
         .count();
-    if visible <= 1 && queue.active() > 0 {
+    if visible <= 1 && (queue.active() > 0 || browsers.copying()) {
         let _ = window.hide();
         "hidden"
     } else {
@@ -1091,6 +1154,8 @@ pub fn run() {
             fs_realpath,
             fs_mkdir,
             fs_rename,
+            fs_copy,
+            fs_copy_cancel,
             fs_delete,
             fs_preview,
             fs_read_text,
@@ -1155,6 +1220,7 @@ pub fn run() {
             local_list,
             local_mkdir,
             local_rename,
+            local_copy,
             local_delete,
             local_kinds,
             transfer_enqueue,
@@ -1164,6 +1230,7 @@ pub fn run() {
             transfer_remove,
             transfer_clear,
             window_new,
+            window_blur,
             window_close_request,
         ])
         .run(tauri::generate_context!())

@@ -6,7 +6,7 @@
   import { untrack } from "svelte";
   import { dragResize, storedNumber } from "../resize";
   import Icon from "./Icon.svelte";
-  import Sheet from "./Sheet.svelte";
+  import NewServiceSheet from "./NewServiceSheet.svelte";
 
   let { tab, active }: { tab: ServicesTab; active: boolean } = $props();
 
@@ -520,49 +520,22 @@
   // ---- new service ----------------------------------------------------------------
 
   let creating = $state(false);
-  let newName = $state("");
-  let newText = $state("");
-  let newEnable = $state(true);
-  let newStart = $state(true);
-  let newSheet = $state<Sheet>();
 
-  function startCreate() {
-    newName = "";
-    newText = `[Unit]
-Description=My service
-After=network.target
-
-[Service]
-Type=simple
-User=${profile?.username ?? "root"}
-WorkingDirectory=/opt/myapp
-ExecStart=/usr/bin/env python3 /opt/myapp/main.py
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-`;
-    creating = true;
-  }
-
-  async function create() {
-    let name = newName.trim();
-    if (!name) return;
-    if (!name.endsWith(".service")) name += ".service";
+  /** Returns whether the service was created. */
+  async function create(name: string, text: string, enable: boolean, start: boolean): Promise<boolean> {
     if (units.some((u) => u.name === name)) {
       toast(`${name} already exists — select it and edit its unit file instead.`);
-      return;
+      return false;
     }
     busy = "create";
     try {
-      await call((id) => api.svcWriteUnit(id, name, newText, newEnable, newStart));
+      await call((id) => api.svcWriteUnit(id, name, text, enable, start));
       toast(`Created ${short(name)}`, true);
-      newSheet?.close();
-      await refreshList();
-      select(name);
+      refreshList().then(() => select(name));
+      return true;
     } catch (e) {
       toast(e);
+      return false;
     } finally {
       busy = null;
     }
@@ -643,7 +616,7 @@ WantedBy=multi-user.target
         {/each}
       </div>
       <footer>
-        <button class="btn quiet" onclick={startCreate}><Icon name="plus" size={13} /> New Service</button>
+        <button class="btn quiet" onclick={() => (creating = true)}><Icon name="plus" size={13} /> New Service</button>
         <div class="grow"></div>
         <button class="icon-btn" title="Reload systemd (daemon-reload)" aria-label="Daemon reload" disabled={!!busy} onclick={() => act("daemon-reload", null)}><Icon name="retry" size={14} /></button>
         <button class="icon-btn" title="Refresh list" aria-label="Refresh list" onclick={refreshList}><Icon name="refresh" size={14} /></button>
@@ -790,30 +763,7 @@ WantedBy=multi-user.target
 </div>
 
 {#if creating}
-  <Sheet bind:this={newSheet} title="New Service" width={620} onclose={() => (creating = false)}>
-    <div class="new-form">
-      <label for="svc-name">Name</label>
-      <div class="name-row">
-        <!-- svelte-ignore a11y_autofocus -->
-        <input id="svc-name" class="field mono" bind:value={newName} placeholder="myapp" autofocus spellcheck="false" />
-        <span class="suffix mono">.service</span>
-      </div>
-      <label for="svc-text">Unit file</label>
-      <textarea id="svc-text" class="field mono" bind:value={newText} rows="16" spellcheck="false" wrap="off"></textarea>
-      <span></span>
-      <div class="checks">
-        <label class="check"><input type="checkbox" bind:checked={newEnable} /> Start at boot</label>
-        <label class="check"><input type="checkbox" bind:checked={newStart} /> Start now</label>
-      </div>
-      <span></span>
-      <p class="hint">Saved to <code>/etc/systemd/system/{(newName.trim() || "name").replace(/\.service$/, "")}.service</code>, then systemd is reloaded. Needs root or sudo.</p>
-    </div>
-    {#snippet footer()}
-      <div class="grow"></div>
-      <button class="btn" onclick={() => newSheet?.close()}>Cancel</button>
-      <button class="btn primary" disabled={!/^[A-Za-z0-9@._:-]+$/.test(newName.trim()) || busy === "create"} onclick={create}>{busy === "create" ? "Creating…" : "Create"}</button>
-    {/snippet}
-  </Sheet>
+  <NewServiceSheet username={profile?.username ?? "root"} {create} onclose={() => (creating = false)} />
 {/if}
 
 <style>
@@ -821,7 +771,6 @@ WantedBy=multi-user.target
     position: absolute;
     inset: 0;
     display: flex;
-    background: var(--bg-window);
   }
   .state {
     flex: 1;
@@ -878,7 +827,7 @@ WantedBy=multi-user.target
     flex: none;
     display: flex;
     flex-direction: column;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     box-shadow: inset -0.5px 0 0 var(--separator);
   }
   .search,
@@ -965,7 +914,7 @@ WantedBy=multi-user.target
     --tone: var(--green);
   }
   .ok {
-    --tone: #64d2ff;
+    --tone: var(--info);
   }
   .bad {
     --tone: var(--red);
@@ -1122,7 +1071,7 @@ WantedBy=multi-user.target
   }
   .facts > div {
     padding: 7px 10px;
-    background: var(--bg-elevated);
+    background: var(--surface-card);
     min-width: 0;
   }
   .facts .wide {
@@ -1158,7 +1107,7 @@ WantedBy=multi-user.target
     align-items: center;
     gap: 8px;
     padding: 4px 6px 4px 10px;
-    background: var(--bg-elevated);
+    background: var(--surface-card);
     min-width: 0;
   }
   .kind {
@@ -1322,7 +1271,7 @@ WantedBy=multi-user.target
     margin: 0 12px 12px 18px;
     padding: 8px 0;
     border-radius: 10px;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     font-size: 12px;
     line-height: 1.55;
     user-select: text;
@@ -1392,7 +1341,7 @@ WantedBy=multi-user.target
     border: 0;
     border-radius: 10px;
     resize: none;
-    background: var(--bg-chrome);
+    background: var(--surface-chrome);
     color: var(--text);
     font-size: 12.5px;
     line-height: 1.55;
@@ -1415,45 +1364,5 @@ WantedBy=multi-user.target
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  /* ---- new service ---- */
-  .new-form {
-    display: grid;
-    grid-template-columns: 80px 1fr;
-    gap: 10px 12px;
-    align-items: start;
-  }
-  .new-form > label {
-    text-align: right;
-    color: var(--text-2);
-    line-height: 28px;
-  }
-  .name-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .suffix {
-    color: var(--text-3);
-    font-size: 12px;
-  }
-  .new-form textarea {
-    height: auto;
-    padding: 8px 10px;
-    font-size: 12px;
-    line-height: 1.5;
-    resize: vertical;
-    white-space: pre;
-  }
-  .checks {
-    display: flex;
-    gap: 16px;
-  }
-  .hint {
-    margin: 0;
-    font-size: 12px;
-    color: var(--text-3);
-    line-height: 1.45;
   }
 </style>

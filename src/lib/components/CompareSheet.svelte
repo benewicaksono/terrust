@@ -96,7 +96,7 @@
   }
 </script>
 
-<Sheet bind:this={sheet} title="Compare Folders" width={900} {onclose}>
+<Sheet bind:this={sheet} title="Compare Folders" width={1060} {onclose}>
   <div class="dirs">
     <div><span class="dim">This computer</span><b class="mono" title={localDir}><bdi>{localDir}</bdi></b></div>
     <div><span class="dim">Server</span><b class="mono" title={remoteDir}><bdi>{remoteDir}</bdi></b></div>

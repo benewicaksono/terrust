@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { takeFocus } from "../focus";
   import { api } from "../api";
   import { allProjects, openFiles, openFleet, openServer, openServices, openTerminal, profileLabel, runSnippet, setTheme, splitPane, toggleSidebar, ui } from "../state.svelte";
   import Icon from "./Icon.svelte";
@@ -68,7 +69,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="backdrop" onmousedown={(e) => e.target === e.currentTarget && (ui.palette = false)}>
-  <div class="palette" role="dialog" aria-label="Quick open">
+  <div class="palette" use:takeFocus tabindex="-1" role="dialog" aria-label="Quick open">
     <div class="input">
       <Icon name="search" size={16} />
       <!-- svelte-ignore a11y_autofocus -->
